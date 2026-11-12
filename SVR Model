@@ -1,0 +1,554 @@
+#install.packages("terra")
+#install.packages("e1071")
+#install.packages("whitebox")
+#install.packages("sperrorest")
+
+library(terra)
+library(whitebox)
+setwd("C:/Users/User/Downloads/DEM_DOD")
+
+###-----------Calculate Elevation Parameters----------------------------------###
+DEM_052022 <- rast("2022_May_DEM.tif")
+DEM_062022 <- rast("2022_June_DEM.tif")
+DEM_052023 <- rast("2023_May_DEM.tif")
+DEM_062023 <- rast("2023_June_DEM.tif")
+
+plot(DEM_052022)
+
+DEMOD_2022 <- rast("2022_June-minus-2022_May.tif")
+DEMOD_2023 <- rast("2023_June-minus-2023_May.tif")
+
+plot(DEMOD_2022)
+
+DEM_052022_Crop <- crop(DEM_052022, DEMOD_2022)
+DEM_062022_Crop <- crop(DEM_062022, DEMOD_2022)
+DEM_052023_Crop <- crop(DEM_052023, DEMOD_2023)
+DEM_062023_Crop <- crop(DEM_062023, DEMOD_2023)
+
+plot(DEM_052022_Crop)
+
+DEM_052022_Resamp <- resample(DEM_052022_Crop, DEMOD_2022, method = "bilinear")
+DEM_062022_Resamp <- resample(DEM_062022_Crop, DEMOD_2022, method = "bilinear")
+DEM_052023_Resamp <- resample(DEM_052023_Crop, DEMOD_2023, method = "bilinear")
+DEM_062023_Resamp <- resample(DEM_062023_Crop, DEMOD_2023, method = "bilinear")
+
+plot(DEM_052022_Resamp)
+
+slope_052022 <- terrain(DEM_052022_Resamp, v = "slope", unit = "degrees")
+slope_062022 <- terrain(DEM_062022_Resamp, v = "slope", unit = "degrees")
+slope_052023 <- terrain(DEM_052023_Resamp, v = "slope", unit = "degrees")
+slope_062023 <- terrain(DEM_062023_Resamp, v = "slope", unit = "degrees")
+
+plot(slope_052022)
+
+aspect_052022 <- terrain(DEM_052022_Resamp, v = "aspect", unit = "degrees")
+aspect_062022 <- terrain(DEM_062022_Resamp, v = "aspect", unit = "degrees")
+aspect_052023 <- terrain(DEM_052023_Resamp, v = "aspect", unit = "degrees")
+aspect_062023 <- terrain(DEM_062023_Resamp, v = "aspect", unit = "degrees")
+
+plot(aspect_052022)
+
+TRI_052022 <- terrain(DEM_052022_Resamp, v = "TRI", neighbors = 8)
+TRI_062022 <- terrain(DEM_062022_Resamp, v = "TRI", neighbors = 8)
+TRI_052023 <- terrain(DEM_052023_Resamp, v = "TRI", neighbors = 8)
+TRI_062023 <- terrain(DEM_062023_Resamp, v = "TRI", neighbors = 8)
+
+plot(TRI_052022)
+
+TPI_052022 <- terrain(DEM_052022_Resamp, v = "TPI", neighbors = 8)
+TPI_062022 <- terrain(DEM_062022_Resamp, v = "TPI", neighbors = 8)
+TPI_052023 <- terrain(DEM_052023_Resamp, v = "TPI", neighbors = 8)
+TPI_062023 <- terrain(DEM_062023_Resamp, v = "TPI", neighbors = 8)
+
+plot(TPI_052022)
+
+roughness_052022 <- terrain(DEM_052022_Resamp, v = "roughness", neighbors = 8)
+roughness_062022 <- terrain(DEM_062022_Resamp, v = "roughness", neighbors = 8)
+roughness_052023 <- terrain(DEM_052023_Resamp, v = "roughness", neighbors = 8)
+roughness_062023 <- terrain(DEM_062023_Resamp, v = "roughness", neighbors = 8)
+
+plot(roughness_052022)
+
+flowdir_052022 <- terrain(DEM_052022_Resamp, v = "flowdir")
+flowdir_062022 <- terrain(DEM_062022_Resamp, v = "flowdir")
+flowdir_052023 <- terrain(DEM_052023_Resamp, v = "flowdir")
+flowdir_062023 <- terrain(DEM_062023_Resamp, v = "flowdir")
+
+plot(flowdir_052022)
+
+sd_052022 <- focal(DEM_052022_Resamp, w = 3, fun = sd, na.rm = TRUE)
+sd_062022 <- focal(DEM_062022_Resamp, w = 3, fun = sd, na.rm = TRUE)
+sd_052023 <- focal(DEM_052023_Resamp, w = 3, fun = sd, na.rm = TRUE)
+sd_062023 <- focal(DEM_062023_Resamp, w = 3, fun = sd, na.rm = TRUE)
+
+plot(sd_052022)
+
+Dev_052022 <- TPI_052022/sd_052022
+Dev_062022 <- TPI_062022/sd_062022
+Dev_052023 <- TPI_052023/sd_052023
+Dev_062023 <- TPI_062023/sd_062023
+
+plot(Dev_052022)
+
+sdslope_052022 <- focal(slope_052022, w = 3, fun = sd, na.rm = TRUE)
+sdslope_062022 <- focal(slope_062022, w = 3, fun = sd, na.rm = TRUE)
+sdslope_052023 <- focal(slope_052023, w = 3, fun = sd, na.rm = TRUE)
+sdslope_062023 <- focal(slope_062023, w = 3, fun = sd, na.rm = TRUE)
+
+plot(sdslope_052022)
+
+
+#----------------------------SVR Model Below-----------------------##
+#SVM Package 
+library(e1071)
+#For Spatial Cross Validation 
+library(sperrorest)
+
+
+
+#Step 1
+#Checks that the required folders and files exist
+#Stops the code if any line in the block returns false (if the file is missing)
+
+stopifnot(             
+  file.exists("2022_May_DEM.tif"),
+  file.exists("2022_June_DEM.tif"),
+  file.exists("2022_June-minus-2022_May.tif")
+)
+
+#Step 2
+#Loads the 2022 maps 
+DEM_052022 <- rast("2022_May_DEM.tif")
+DEM_062022 <- rast("2022_June_DEM.tif")
+
+DEMOD_2022 <- rast("2022_June-minus-2022_May.tif")
+
+plot(DEMOD_2022, main = "Observed Elevation Change 2022")
+
+#Step 3
+#Makes the DEMs fit the change in elevation maps by cropping them to match the
+#area covered by the elevation change map  removing areas outside study area
+DEM_052022_Crop <- crop(DEM_052022, DEMOD_2022)
+DEM_062022_Crop <- crop(DEM_062022, DEMOD_2022)
+
+#Matches the DEM to the DOD's Cell size for May and June 
+#Bilinear estimates new cell values using surrounding cells for a smoother result when adjusting the rater resolution  
+DEM_052022_Resamp <- resample(   
+  DEM_052022_Crop, DEMOD_2022, method = "bilinear" 
+)
+
+DEM_062022_Resamp <- resample(
+  DEM_062022_Crop, DEMOD_2022, method = "bilinear"
+)
+
+#Checks if the maps have the same grid
+compareGeom(
+  DEMOD_2022,
+  DEM_052022_Resamp,
+  stopOnError = FALSE
+)
+
+
+# Step 5
+# Makes a slope map
+# Calculates slope of the terrain 
+slope_052022 <- terrain(
+  DEM_052022_Resamp,
+  v = "slope",
+  unit = "degrees"
+)
+
+#Makes the aspect map 
+aspect_052022 <- terrain(
+  DEM_052022_Resamp,
+  v = "aspect",
+  unit = "degrees"
+)
+
+# Makes ruggedness map 
+# v gives the Terrain ruggedness index and compares each cell to its 8 surrounding cells
+TRI_052022 <- terrain(
+  DEM_052022_Resamp,
+  v = "TRI",
+  neighbors = 8
+)
+
+# Makes a topographic position map
+#is the cell higher or lower than the surrounding cells uses the neighbouring 8
+TPI_052022 <- terrain(
+  DEM_052022_Resamp,
+  v = "TPI",
+  neighbors = 8
+)
+
+#Makes a roughness map 
+# v is the biggest height difference in the neighborhood within the 8
+roughness_052022 <- terrain(
+  DEM_052022_Resamp,
+  v = "roughness",
+  neighbors = 8
+)
+
+# Calculates the standard deviation of how spread out the 
+# heights are in a 3x3 cells and ignores empty cells 
+sd_052022 <- focal(
+  DEM_052022_Resamp,
+  w = 3,
+  fun = sd,
+  na.rm = TRUE
+)
+
+# Topographic position index is divided by local height variation in a window 
+# 3x3 on a slope map and sees how much stepness varies 
+Dev_052022 <- TPI_052022 / sd_052022
+
+
+sdslope_052022 <- focal(
+  slope_052022,
+  w = 3,
+  fun = sd,
+  na.rm = TRUE
+)
+
+#Checks if the value is real
+Dev_052022 <- ifel(
+  is.finite(Dev_052022),
+  Dev_052022,
+  NA
+)
+
+
+# Step 6
+# Calculate maximum upslope flowpath length
+wbt_max_upslope_flowpath_length(
+  dem = DEM_052022_Resamp,
+  output = "slopelength_052022.tif"
+)
+
+wbt_max_upslope_flowpath_length(
+  dem = DEM_062022_Resamp,
+  output = "slopelength_062022.tif"
+)
+
+wbt_max_upslope_flowpath_length(
+  dem = DEM_052023_Resamp,
+  output = "slopelength_052023.tif"
+)
+
+wbt_max_upslope_flowpath_length(
+  dem = DEM_062023_Resamp,
+  output = "slopelength_062023.tif"
+)
+
+# Load flowpath rasters
+slopelength_052022 <- rast("slopelength_052022.tif")
+slopelength_062022 <- rast("slopelength_062022.tif")
+slopelength_052023 <- rast("slopelength_052023.tif")
+slopelength_062023 <- rast("slopelength_062023.tif")
+
+# Align flowpath rasters to the DoD grids
+slopelength_052022_aligned <- resample(
+  crop(slopelength_052022, DEMOD_2022),
+  DEMOD_2022,
+  method = "bilinear"
+)
+
+slopelength_062022_aligned <- resample(
+  crop(slopelength_062022, DEMOD_2022),
+  DEMOD_2022,
+  method = "bilinear"
+)
+
+slopelength_052023_aligned <- resample(
+  crop(slopelength_052023, DEMOD_2023),
+  DEMOD_2023,
+  method = "bilinear"
+)
+
+slopelength_062023_aligned <- resample(
+  crop(slopelength_062023, DEMOD_2023),
+  DEMOD_2023,
+  method = "bilinear"
+)
+
+# Calculate flowpath differences
+slopelength_Diff_22 <- slopelength_062022_aligned -
+  slopelength_052022_aligned
+
+slopelength_Diff_23 <- slopelength_062023_aligned -
+  slopelength_052023_aligned
+
+# Step 7
+# Calculate terrain differences between May and June
+Slope_Diff_22 <- slope_062022 - slope_052022
+Slope_Diff_23 <- slope_062023 - slope_052023
+
+aspect_Diff_22 <- aspect_062022 - aspect_052022
+aspect_Diff_23 <- aspect_062023 - aspect_052023
+
+TRI_Diff_22 <- TRI_062022 - TRI_052022
+TRI_Diff_23 <- TRI_062023 - TRI_052023
+
+TPI_Diff_22 <- TPI_062022 - TPI_052022
+TPI_Diff_23 <- TPI_062023 - TPI_052023
+
+roughness_Diff_22 <- roughness_062022 - roughness_052022
+roughness_Diff_23 <- roughness_062023 - roughness_052023
+
+sd_Diff_22 <- sd_062022 - sd_052022
+sd_Diff_23 <- sd_062023 - sd_052023
+
+sdslope_Diff_22 <- sdslope_062022 - sdslope_052022
+sdslope_Diff_23 <- sdslope_062023 - sdslope_052023
+
+
+
+# Step 8 - Create the same predictors as RF
+predictors_2022 <- c(
+  Slope_Diff_22,
+  aspect_Diff_22,
+  TRI_Diff_22,
+  TPI_Diff_22,
+  roughness_Diff_22,
+  flowdir_052022,
+  sd_Diff_22,
+  Dev_052022,
+  sdslope_Diff_22,
+  slopelength_Diff_22
+)
+
+predictors_2023 <- c(
+  Slope_Diff_23,
+  aspect_Diff_23,
+  TRI_Diff_23,
+  TPI_Diff_23,
+  roughness_Diff_23,
+  flowdir_052023,
+  sd_Diff_23,
+  Dev_052023,
+  sdslope_Diff_23,
+  slopelength_Diff_23
+)
+
+predictor_names <- c(
+  "slope_difference",
+  "aspect_difference",
+  "TRI_difference",
+  "TPI_difference",
+  "roughness_difference",
+  "flow_direction",
+  "elevation_sd_difference",
+  "Dev",
+  "slope_sd_difference",
+  "flowpath_length_difference"
+)
+
+names(predictors_2022) <- predictor_names
+names(predictors_2023) <- predictor_names
+
+stopifnot(
+  compareGeom(DEMOD_2022, predictors_2022,
+              stopOnError = FALSE),
+  compareGeom(DEMOD_2023, predictors_2023,
+              stopOnError = FALSE)
+)
+
+
+# Step 9 - Create the 2022 training raster
+training_stack_2022 <- c(
+  DEMOD_2022,
+  predictors_2022
+)
+
+names(training_stack_2022) <- c(
+  "change",
+  predictor_names
+)
+
+r <- training_stack_2022
+
+xsplit <- xmin(r) + 0.7 * (xmax(r) - xmin(r))
+
+training_raster <- crop(
+  r,
+  ext(xmin(r), xsplit, ymin(r), ymax(r))
+)
+
+validation_raster <- crop(
+  r,
+  ext(xsplit, xmax(r), ymin(r), ymax(r))
+)
+
+
+# Step 10 - Sample training and validation data
+set.seed(123)
+
+training_data_2022 <- spatSample(
+  training_raster,
+  size = 50000,
+  method = "random",
+  as.df = TRUE,
+  na.rm = TRUE,
+  xy = TRUE
+)
+
+val_data_2022 <- spatSample(
+  validation_raster,
+  size = 10000,
+  method = "random",
+  as.df = TRUE,
+  na.rm = TRUE,
+  xy = TRUE
+)
+
+training_data_2022 <- na.omit(training_data_2022)
+val_data_2022 <- na.omit(val_data_2022)
+
+print(nrow(training_data_2022))
+print(nrow(val_data_2022))
+
+# Save the shared samples for RF and ANN
+write.csv(training_data_2022,
+          "Shared_Training_2022.csv",
+          row.names = FALSE)
+
+write.csv(val_data_2022,
+          "Shared_Validation_2022.csv",
+          row.names = FALSE)
+
+#Step 11
+#Tune SVR parameters
+set.seed(123)
+
+spatial_groups <- kmeans(
+  training_data_2022[, c("x", "y")],
+  centers = 5,
+  nstart = 25
+)$cluster
+
+print(table(spatial_groups))
+
+parameter_grid <- expand.grid(
+  cost = c(1, 10, 100),
+  gamma = c(0.01, 0.1, 1),
+  epsilon = c(0.01, 0.1)
+)
+
+spatial_cv_results <- data.frame()
+
+for (i in 1:nrow(parameter_grid)) {
+  
+  fold_rmse <- numeric(5)
+  
+  for (fold in 1:5) {
+    
+    cv_train <- training_data_2022[
+      spatial_groups != fold, ]
+    
+    cv_test <- training_data_2022[
+      spatial_groups == fold, ]
+    
+    model <- svm(
+      change ~ . - x - y,
+      data = cv_train,
+      type = "eps-regression",
+      kernel = "radial",
+      cost = parameter_grid$cost[i],
+      gamma = parameter_grid$gamma[i],
+      epsilon = parameter_grid$epsilon[i],
+      scale = TRUE
+    )
+    
+    predictions <- predict(
+      model,
+      newdata = cv_test
+    )
+    
+    fold_rmse[fold] <- sqrt(
+      mean((cv_test$change - predictions)^2)
+    )
+  }
+  
+  spatial_cv_results <- rbind(
+    spatial_cv_results,
+    data.frame(
+      cost = parameter_grid$cost[i],
+      gamma = parameter_grid$gamma[i],
+      epsilon = parameter_grid$epsilon[i],
+      Spatial_RMSE = mean(fold_rmse)
+    )
+  )
+}
+
+best_parameters <- spatial_cv_results[
+  which.min(spatial_cv_results$Spatial_RMSE),
+]
+
+print(best_parameters)
+
+write.csv(
+  spatial_cv_results,
+  "SVR_Spatial_CV_Tuning.csv",
+  row.names = FALSE
+)
+
+
+# Step 12 - Train SVR using the best parameters
+svr_model_2022 <- svm(
+  change ~ . - x - y,
+  data = training_data_2022,
+  type = "eps-regression",
+  kernel = "radial",
+  cost = best_parameters$cost,
+  gamma = best_parameters$gamma,
+  epsilon = best_parameters$epsilon,
+  scale = TRUE
+)
+
+print(svr_model_2022)
+
+saveRDS(
+  svr_model_2022,
+  "SVR_model_2022.rds"
+)
+
+
+# Step 13 - Evaluate on the untouched 2022 validation area
+val_predictions <- predict(
+  svr_model_2022,
+  newdata = val_data_2022
+)
+
+actual <- val_data_2022$change
+residuals_2022 <- actual - val_predictions
+
+MSE <- mean(residuals_2022^2)
+RMSE <- sqrt(MSE)
+MAE <- mean(abs(residuals_2022))
+
+R_squared <- 1 -
+  sum(residuals_2022^2) /
+  sum((actual - mean(actual))^2)
+
+RAE <- sum(abs(residuals_2022)) /
+  sum(abs(actual - mean(actual)))
+
+SVR_Validation_2022 <- data.frame(
+  Model = "SVR",
+  Year = 2022,
+  MSE = MSE,
+  RMSE = RMSE,
+  MAE = MAE,
+  R_squared = R_squared,
+  RAE = RAE
+)
+
+print(SVR_Validation_2022)
+
+write.csv(
+  SVR_Validation_2022,
+  "SVR_Validation_2022.csv",
+  row.names = FALSE
+)
+
+
